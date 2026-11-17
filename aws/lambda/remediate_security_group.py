@@ -2,6 +2,7 @@ from botocore.exceptions import ClientError
 import os
 import json
 import logging
+import boto3
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -37,7 +38,7 @@ def has_unrestricted_ssh(ip_permissions):
 
     return False
 
-import boto3
+
 
 def is_approved_security_group(security_group_id):
     """
@@ -250,11 +251,14 @@ def lambda_handler(event, context):
     """
     AWS Lambda entry point.
 
-    Receives AWS CloudTrail events and filters
-    security group changes.
+    Processes EC2 security-group change events received
+    through EventBridge and CloudTrail.
 
-    Logging-only implementation.
-    No AWS resources are modified.
+    Detects unrestricted inbound SSH rules and invokes
+    the remediation workflow.
+
+    Remediation defaults to dry-run mode and requires
+    explicit authorization before modifying AWS resources.
     """
 
     logger.info(
@@ -438,6 +442,18 @@ def lambda_handler(event, context):
                     rule_id,
                     result.get("status")
                 )
+                if not dry_run and result.get("status") == "ERROR":
+                    logger.error(
+                        "Live SSH remediation failed: group=%s, rule=%s, error=%s",
+                        security_group_id,
+                        rule_id,
+                        result.get("error_code", "Unknown")
+                    )
+
+                    raise RuntimeError(
+                        "SSH remediation failed for security group "
+                        f"{security_group_id}, rule {rule_id}"
+                    )
 
             return {
                 "statusCode": 200,

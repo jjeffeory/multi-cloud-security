@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import pytest
 
+
 # Load the existing Lambda module.
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -834,28 +835,13 @@ def test_lambda_handles_remediation_api_failure(monkeypatch):
         }
     }
 
-    response = aws_lambda.lambda_handler(event, None)
+    with pytest.raises(RuntimeError, match="SSH remediation failed"):
+        aws_lambda.lambda_handler(event, None)
 
-    assert response["statusCode"] == 200
-
-    body = json.loads(response["body"])
-
-    assert body["status"] == "DETECTED"
-    assert body["dry_run"] is False
-
-    assert len(body["remediation_results"]) == 1
-
-    result = body["remediation_results"][0]
-
-    assert result["status"] == "ERROR"
-    assert result["operation"] == "revoke_security_group_ingress"
-    assert result["error_code"] == "UnauthorizedOperation"
-
-    mock_ec2.revoke_security_group_ingress.assert_called_once()
-
-import pytest
-
-
+    mock_ec2.revoke_security_group_ingress.assert_called_once_with(
+        GroupId="sg-test123",
+        SecurityGroupRuleIds=["sgr-test123"]
+    )
 @pytest.mark.parametrize(
     "configured_value",
     [
@@ -886,3 +872,63 @@ def test_dry_run_configuration_fails_safe(
     )
 
     assert dry_run is True
+
+def test_lambda_raises_on_live_remediation_failure(monkeypatch):
+    import pytest
+    from unittest.mock import patch
+
+    monkeypatch.setenv("DRY_RUN", "false")
+
+    event = {
+        "source": "aws.ec2",
+        "detail-type": "AWS API Call via CloudTrail",
+        "detail": {
+            "eventSource": "ec2.amazonaws.com",
+            "eventName": "AuthorizeSecurityGroupIngress",
+            "requestParameters": {
+                "groupId": "sg-test123"
+            },
+            "responseElements": {
+                "securityGroupRuleSet": {
+                    "items": [
+                        {
+                            "securityGroupRuleId": "sgr-test123"
+                        }
+                    ]
+                }
+            }
+        }
+    }
+
+    rule = {
+        "SecurityGroupRuleId": "sgr-test123",
+        "GroupId": "sg-test123",
+        "IsEgress": False,
+        "IpProtocol": "tcp",
+        "FromPort": 22,
+        "ToPort": 22,
+        "CidrIpv4": "0.0.0.0/0"
+    }
+
+    with patch(
+        "aws.lambda.remediate_security_group.get_security_group_rules",
+        return_value={
+            "status": "SUCCESS",
+            "security_group_id": "sg-test123",
+            "rules": [rule]
+        }
+    ), patch(
+        "aws.lambda.remediate_security_group.remediate_ssh_rule",
+        return_value={
+            "status": "ERROR",
+            "operation": "revoke_security_group_ingress",
+            "error_code": "UnauthorizedOperation",
+            "message": "AWS failed to revoke the insecure SSH rule."
+        }
+    ):
+        import importlib
+
+        module = importlib.import_module("aws.lambda.remediate_security_group")
+
+        with pytest.raises(RuntimeError, match="remediation failed"):
+            module.lambda_handler(event, None)
