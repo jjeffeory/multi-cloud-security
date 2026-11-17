@@ -1,0 +1,41 @@
+# Python virtual environments
+.venv/
+venv/
+
+# Python cache files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# PyCharm configuration
+.idea/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Azure Functions local settings
+local.settings.json
+
+# Terraform working directories and state
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+crash.*.log
+
+# Terraform variable files that may contain secrets
+*.tfvars
+*.tfvars.json
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# macOS files
+.DS_Store
+# AWS Lambda deployment artifacts
+lambda-deployment.zip
+lambda-response.json
