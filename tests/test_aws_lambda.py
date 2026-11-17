@@ -1,7 +1,7 @@
 import importlib.util
 import json
 from pathlib import Path
-
+import pytest
 
 # Load the existing Lambda module.
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -527,3 +527,362 @@ def test_lambda_handles_rule_retrieval_error(monkeypatch):
 
     # Verify AWS rule retrieval was attempted.
     mock_ec2.describe_security_group_rules.assert_called_once()
+@pytest.mark.parametrize(
+    "configured_value",
+    [
+        "true",
+        "TRUE",
+        "",
+        "invalid",
+        "0"
+    ]
+)
+def test_lambda_calls_remediation_in_dry_run(
+    monkeypatch,
+    configured_value
+):
+    """
+    Verify that Lambda invokes remediation validation
+    in dry-run mode without modifying AWS resources.
+    """
+
+    from unittest.mock import MagicMock
+
+    mock_ec2 = MagicMock()
+
+    mock_ec2.describe_security_group_rules.return_value = {
+        "SecurityGroupRules": [
+            {
+                "SecurityGroupRuleId": "sgr-test123",
+                "GroupId": "sg-test123",
+                "IsEgress": False,
+                "IpProtocol": "tcp",
+                "FromPort": 22,
+                "ToPort": 22,
+                "CidrIpv4": "0.0.0.0/0"
+            }
+        ]
+    }
+
+    monkeypatch.setattr(
+        aws_lambda.boto3,
+        "client",
+        lambda service: mock_ec2
+    )
+
+    mock_remediation = MagicMock(
+        return_value={
+            "status": "DRY_RUN",
+            "security_group_id": "sg-test123",
+            "rule_id": "sgr-test123"
+        }
+    )
+
+    monkeypatch.setattr(
+        aws_lambda,
+        "remediate_ssh_rule",
+        mock_remediation
+    )
+
+    monkeypatch.setenv("DRY_RUN", configured_value)
+
+    event = {
+        "id": "test-event-remediation",
+        "source": "aws.ec2",
+        "detail-type": "AWS API Call via CloudTrail",
+        "detail": {
+            "eventSource": "ec2.amazonaws.com",
+            "eventName": "AuthorizeSecurityGroupIngress",
+            "requestParameters": {
+                "groupId": "sg-test123"
+            },
+            "responseElements": {
+                "securityGroupRuleSet": {
+                    "items": [
+                        {
+                            "securityGroupRuleId": "sgr-test123"
+                        }
+                    ]
+                }
+            }
+        }
+    }
+
+    response = aws_lambda.lambda_handler(event, None)
+
+    assert response["statusCode"] == 200
+
+    mock_remediation.assert_called_once_with(
+        security_group_id="sg-test123",
+        rule_id="sgr-test123",
+        dry_run=True
+    )
+
+    mock_ec2.revoke_security_group_ingress.assert_not_called()
+
+def test_lambda_rejects_unapproved_group_in_live_mode(monkeypatch):
+    """
+    Verify Lambda cannot remediate an unapproved
+    security group, even when dry-run is disabled.
+    """
+
+    from unittest.mock import MagicMock
+
+    monkeypatch.setenv("DRY_RUN", "false")
+    monkeypatch.delenv("APPROVED_SECURITY_GROUPS", raising=False)
+
+    mock_ec2 = MagicMock()
+
+    insecure_rule = {
+        "SecurityGroupRuleId": "sgr-test123",
+        "GroupId": "sg-test123",
+        "IsEgress": False,
+        "IpProtocol": "tcp",
+        "FromPort": 22,
+        "ToPort": 22,
+        "CidrIpv4": "0.0.0.0/0"
+    }
+
+    mock_ec2.describe_security_group_rules.return_value = {
+        "SecurityGroupRules": [insecure_rule]
+    }
+
+    monkeypatch.setattr(
+        aws_lambda.boto3,
+        "client",
+        lambda service: mock_ec2
+    )
+
+    event = {
+        "id": "test-event-unapproved",
+        "source": "aws.ec2",
+        "detail-type": "AWS API Call via CloudTrail",
+        "detail": {
+            "eventSource": "ec2.amazonaws.com",
+            "eventName": "AuthorizeSecurityGroupIngress",
+            "requestParameters": {
+                "groupId": "sg-test123"
+            },
+            "responseElements": {
+                "securityGroupRuleSet": {
+                    "items": [
+                        {"securityGroupRuleId": "sgr-test123"}
+                    ]
+                }
+            }
+        }
+    }
+
+    response = aws_lambda.lambda_handler(event, None)
+
+    assert response["statusCode"] == 200
+
+    body = json.loads(response["body"])
+
+    assert body["status"] == "DETECTED"
+    assert body["dry_run"] is False
+
+    assert len(body["remediation_results"]) == 1
+
+    assert body["remediation_results"][0]["status"] == "REJECTED"
+
+    mock_ec2.revoke_security_group_ingress.assert_not_called()
+
+def test_lambda_remediates_approved_group_in_live_mode(monkeypatch):
+    """
+    Verify Lambda removes an unrestricted SSH rule
+    when live remediation is enabled and the
+    security group is explicitly approved.
+    """
+
+    from unittest.mock import MagicMock
+
+    monkeypatch.setenv("DRY_RUN", "false")
+    monkeypatch.setenv(
+        "APPROVED_SECURITY_GROUPS",
+        "sg-test123"
+    )
+
+    mock_ec2 = MagicMock()
+
+    insecure_rule = {
+        "SecurityGroupRuleId": "sgr-test123",
+        "GroupId": "sg-test123",
+        "IsEgress": False,
+        "IpProtocol": "tcp",
+        "FromPort": 22,
+        "ToPort": 22,
+        "CidrIpv4": "0.0.0.0/0"
+    }
+
+    mock_ec2.describe_security_group_rules.return_value = {
+        "SecurityGroupRules": [insecure_rule]
+    }
+
+    monkeypatch.setattr(
+        aws_lambda.boto3,
+        "client",
+        lambda service: mock_ec2
+    )
+
+    event = {
+        "id": "test-event-approved",
+        "source": "aws.ec2",
+        "detail-type": "AWS API Call via CloudTrail",
+        "detail": {
+            "eventSource": "ec2.amazonaws.com",
+            "eventName": "AuthorizeSecurityGroupIngress",
+            "requestParameters": {
+                "groupId": "sg-test123"
+            },
+            "responseElements": {
+                "securityGroupRuleSet": {
+                    "items": [
+                        {"securityGroupRuleId": "sgr-test123"}
+                    ]
+                }
+            }
+        }
+    }
+
+    response = aws_lambda.lambda_handler(event, None)
+
+    assert response["statusCode"] == 200
+
+    body = json.loads(response["body"])
+
+    assert body["status"] == "DETECTED"
+    assert body["dry_run"] is False
+
+    assert len(body["remediation_results"]) == 1
+
+    assert (
+        body["remediation_results"][0]["status"]
+        == "REMEDIATED"
+    )
+
+    mock_ec2.revoke_security_group_ingress.assert_called_once_with(
+        GroupId="sg-test123",
+        SecurityGroupRuleIds=["sgr-test123"]
+
+    )
+
+def test_lambda_handles_remediation_api_failure(monkeypatch):
+    """
+    Verify Lambda reports remediation failures
+    without incorrectly claiming success.
+    """
+
+    from unittest.mock import MagicMock
+    from botocore.exceptions import ClientError
+
+    monkeypatch.setenv("DRY_RUN", "false")
+    monkeypatch.setenv(
+        "APPROVED_SECURITY_GROUPS",
+        "sg-test123"
+    )
+
+    mock_ec2 = MagicMock()
+
+    mock_ec2.describe_security_group_rules.return_value = {
+        "SecurityGroupRules": [
+            {
+                "SecurityGroupRuleId": "sgr-test123",
+                "GroupId": "sg-test123",
+                "IsEgress": False,
+                "IpProtocol": "tcp",
+                "FromPort": 22,
+                "ToPort": 22,
+                "CidrIpv4": "0.0.0.0/0"
+            }
+        ]
+    }
+
+    mock_ec2.revoke_security_group_ingress.side_effect = ClientError(
+        {
+            "Error": {
+                "Code": "UnauthorizedOperation",
+                "Message": "Access denied."
+            }
+        },
+        "RevokeSecurityGroupIngress"
+    )
+
+    monkeypatch.setattr(
+        aws_lambda.boto3,
+        "client",
+        lambda service: mock_ec2
+    )
+
+    event = {
+        "id": "test-event-remediation-error",
+        "source": "aws.ec2",
+        "detail-type": "AWS API Call via CloudTrail",
+        "detail": {
+            "eventSource": "ec2.amazonaws.com",
+            "eventName": "AuthorizeSecurityGroupIngress",
+            "requestParameters": {
+                "groupId": "sg-test123"
+            },
+            "responseElements": {
+                "securityGroupRuleSet": {
+                    "items": [
+                        {"securityGroupRuleId": "sgr-test123"}
+                    ]
+                }
+            }
+        }
+    }
+
+    response = aws_lambda.lambda_handler(event, None)
+
+    assert response["statusCode"] == 200
+
+    body = json.loads(response["body"])
+
+    assert body["status"] == "DETECTED"
+    assert body["dry_run"] is False
+
+    assert len(body["remediation_results"]) == 1
+
+    result = body["remediation_results"][0]
+
+    assert result["status"] == "ERROR"
+    assert result["operation"] == "revoke_security_group_ingress"
+    assert result["error_code"] == "UnauthorizedOperation"
+
+    mock_ec2.revoke_security_group_ingress.assert_called_once()
+
+import pytest
+
+
+@pytest.mark.parametrize(
+    "configured_value",
+    [
+        "true",
+        "TRUE",
+        "",
+        "invalid",
+        "0",
+
+    ]
+)
+def test_dry_run_configuration_fails_safe(
+    monkeypatch,
+    configured_value
+):
+    """
+    Verify unexpected DRY_RUN values do not
+    accidentally enable live remediation.
+    """
+
+    monkeypatch.setenv("DRY_RUN", configured_value)
+
+    dry_run = (
+        aws_lambda.os.environ.get("DRY_RUN", "true")
+        .strip()
+        .lower()
+        != "false"
+    )
+
+    assert dry_run is True

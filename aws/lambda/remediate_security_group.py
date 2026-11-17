@@ -413,21 +413,41 @@ def lambda_handler(event, context):
 
                 detected_rule_ids.append(rule_id)
 
-        # Report all detected insecure rules.
+        # Report and validate all detected insecure rules.
         if detected_rule_ids:
+
+            # Remediation remains disabled unless explicitly enabled.
+            dry_run = os.environ.get(
+                "DRY_RUN", "true"
+            ).strip().lower() != "false"
+
+            remediation_results = []
+
+            for rule_id in detected_rule_ids:
+                result = remediate_ssh_rule(
+                    security_group_id=security_group_id,
+                    rule_id=rule_id,
+                    dry_run=dry_run
+                )
+
+                remediation_results.append(result)
+
+                logger.info(
+                    "Remediation result: group=%s, rule=%s, status=%s",
+                    security_group_id,
+                    rule_id,
+                    result.get("status")
+                )
+
             return {
                 "statusCode": 200,
                 "body": json.dumps({
                     "status": "DETECTED",
                     "security_group_id": security_group_id,
-
-                    # Preserve compatibility with existing tests.
                     "rule_id": detected_rule_ids[0],
-
-                    # Report every insecure rule.
                     "rule_ids": detected_rule_ids,
-
-                    "dry_run": True
+                    "remediation_results": remediation_results,
+                    "dry_run": dry_run
                 })
             }
     # No unrestricted SSH rules were detected.
