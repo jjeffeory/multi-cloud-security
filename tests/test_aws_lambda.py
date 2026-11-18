@@ -514,14 +514,8 @@ def test_lambda_handles_rule_retrieval_error(monkeypatch):
         }
     }
 
-    response = aws_lambda.lambda_handler(event, None)
-
-    assert response["statusCode"] == 200
-
-    body = json.loads(response["body"])
-
-    assert body["status"] == "ERROR"
-    assert body["dry_run"] is True
+    with pytest.raises(RuntimeError, match="Unable to retrieve security-group rules"):
+        aws_lambda.lambda_handler(event, None)
 
     # An AWS retrieval failure must never trigger remediation.
     mock_ec2.revoke_security_group_ingress.assert_not_called()

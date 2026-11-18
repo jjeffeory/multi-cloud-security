@@ -376,17 +376,14 @@ def lambda_handler(event, context):
         if result["status"] == "ERROR":
             logger.error(
                 "Unable to retrieve security-group rules: %s",
-                result["error_code"]
+                result.get("error_code", "Unknown")
             )
 
-            return {
-                "statusCode": 200,
-                "body": json.dumps({
-                    "status": "ERROR",
-                    "message": result["message"],
-                    "dry_run": True
-                })
-            }
+            raise RuntimeError(
+                "Unable to retrieve security-group rules "
+                f"for {security_group_id}: "
+                f"{result.get('error_code', 'Unknown')}"
+            )
 
         # Collect every insecure rule introduced by this event.
         detected_rule_ids = []
