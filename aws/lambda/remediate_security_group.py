@@ -7,6 +7,81 @@ import boto3
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
+def publish_security_alert(
+    security_group_id,
+    rule_ids,
+    remediation_results,
+    dry_run,
+    sns_client=None
+):
+    """
+    Publish a security-detection alert to Amazon SNS.
+
+    Notification failures are logged and returned without
+    raising an exception or retrying security remediation.
+    """
+
+    topic_arn = os.environ.get("SNS_TOPIC_ARN")
+
+    if not topic_arn:
+        logger.warning("SNS_TOPIC_ARN is not configured.")
+        return {
+            "status": "SKIPPED",
+            "message": "SNS topic ARN is not configured."
+        }
+
+    if sns_client is None:
+        sns_client = boto3.client("sns")
+
+    message = {
+        "alert_type": "UNRESTRICTED_SSH_DETECTED",
+        "severity": "HIGH",
+        "security_group_id": security_group_id,
+        "rule_ids": rule_ids,
+        "dry_run": dry_run,
+        "remediation_results": remediation_results
+    }
+
+    try:
+        response = sns_client.publish(
+            TopicArn=topic_arn,
+            Subject="AWS Security Alert - Unrestricted SSH Detected",
+            Message=json.dumps(message, indent=2)
+        )
+
+        logger.info(
+            "SNS security alert published: message_id=%s",
+            response.get("MessageId")
+        )
+
+        return {
+            "status": "PUBLISHED",
+            "message_id": response.get("MessageId")
+        }
+
+    except ClientError as error:
+        error_code = error.response.get(
+            "Error", {}
+        ).get("Code", "Unknown")
+
+        logger.error(
+            "SNS security alert failed: error_code=%s",
+            error_code
+        )
+
+        return {
+            "status": "ERROR",
+            "error_code": error_code
+        }
+    except Exception:
+        logger.exception(
+            "Unexpected failure while publishing SNS security alert."
+        )
+
+        return {
+            "status": "ERROR",
+            "error_code": "UnexpectedError"
+        }
 def has_unrestricted_ssh(ip_permissions):
     """
     Return True if an AWS security group allows
@@ -451,7 +526,19 @@ def lambda_handler(event, context):
                         "SSH remediation failed for security group "
                         f"{security_group_id}, rule {rule_id}"
                     )
+            # Notify the administrator about detected unrestricted SSH access.
+            notification_result = publish_security_alert(
+                security_group_id=security_group_id,
+                rule_ids=detected_rule_ids,
+                remediation_results=remediation_results,
+                dry_run=dry_run
+            )
 
+            logger.info(
+                "Security alert notification: group=%s, status=%s",
+                security_group_id,
+                notification_result.get("status")
+            )
             return {
                 "statusCode": 200,
                 "body": json.dumps({

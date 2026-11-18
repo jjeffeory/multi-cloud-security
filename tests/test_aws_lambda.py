@@ -926,3 +926,202 @@ def test_lambda_raises_on_live_remediation_failure(monkeypatch):
 
         with pytest.raises(RuntimeError, match="remediation failed"):
             module.lambda_handler(event, None)
+
+def test_publish_security_alert_success(monkeypatch):
+    """Verify that an SNS security alert is published successfully."""
+
+    from unittest.mock import Mock
+
+    monkeypatch.setenv(
+        "SNS_TOPIC_ARN",
+        "arn:aws:sns:us-east-2:123456789012:test-alerts"
+    )
+
+    mock_sns = Mock()
+    mock_sns.publish.return_value = {
+        "MessageId": "test-message-123"
+    }
+
+    result = aws_lambda.publish_security_alert(
+        security_group_id="sg-test123",
+        rule_ids=["sgr-test456"],
+        remediation_results=[{"status": "DRY_RUN"}],
+        dry_run=True,
+        sns_client=mock_sns
+    )
+
+    assert result["status"] == "PUBLISHED"
+    assert result["message_id"] == "test-message-123"
+
+    mock_sns.publish.assert_called_once()
+
+def test_publish_security_alert_missing_topic(monkeypatch):
+    """Verify missing SNS configuration is handled safely."""
+
+    from unittest.mock import Mock
+
+    monkeypatch.delenv("SNS_TOPIC_ARN", raising=False)
+
+    mock_sns = Mock()
+
+    result = aws_lambda.publish_security_alert(
+        security_group_id="sg-test123",
+        rule_ids=["sgr-test456"],
+        remediation_results=[{"status": "DRY_RUN"}],
+        dry_run=True,
+        sns_client=mock_sns
+    )
+
+    assert result["status"] == "SKIPPED"
+    assert result["message"] == "SNS topic ARN is not configured."
+
+    mock_sns.publish.assert_not_called()
+
+def test_publish_security_alert_api_failure(monkeypatch):
+    """Verify SNS API failures are reported without raising exceptions."""
+
+    from unittest.mock import Mock
+    from botocore.exceptions import ClientError
+
+    monkeypatch.setenv(
+        "SNS_TOPIC_ARN",
+        "arn:aws:sns:us-east-2:123456789012:test-alerts"
+    )
+
+    mock_sns = Mock()
+    mock_sns.publish.side_effect = ClientError(
+        {
+            "Error": {
+                "Code": "AuthorizationError",
+                "Message": "Not authorized to publish."
+            }
+        },
+        "Publish"
+    )
+
+    result = aws_lambda.publish_security_alert(
+        security_group_id="sg-test123",
+        rule_ids=["sgr-test456"],
+        remediation_results=[{"status": "DRY_RUN"}],
+        dry_run=True,
+        sns_client=mock_sns
+    )
+
+    assert result["status"] == "ERROR"
+    assert result["error_code"] == "AuthorizationError"
+
+    mock_sns.publish.assert_called_once()
+
+def test_lambda_publishes_alert_when_ssh_detected(monkeypatch):
+    """Verify SSH detection triggers an SNS notification."""
+
+    from unittest.mock import Mock
+
+    monkeypatch.setenv("DRY_RUN", "true")
+
+    security_group_id = "sg-test123"
+    rule_id = "sgr-test456"
+
+    event = {
+        "id": "test-event-123",
+        "source": "aws.ec2",
+        "detail-type": "AWS API Call via CloudTrail",
+        "detail": {
+            "eventSource": "ec2.amazonaws.com",
+            "eventName": "AuthorizeSecurityGroupIngress",
+            "requestParameters": {
+                "groupId": security_group_id
+            },
+            "responseElements": {
+                "securityGroupRuleSet": {
+                    "items": [
+                        {"securityGroupRuleId": rule_id}
+                    ]
+                }
+            }
+        }
+    }
+
+    mock_get_rules = Mock(return_value={
+        "status": "SUCCESS",
+        "security_group_id": security_group_id,
+        "rules": [{
+            "SecurityGroupRuleId": rule_id,
+            "GroupId": security_group_id,
+            "IsEgress": False,
+            "IpProtocol": "tcp",
+            "FromPort": 22,
+            "ToPort": 22,
+            "CidrIpv4": "0.0.0.0/0"
+        }]
+    })
+
+    mock_remediate = Mock(return_value={
+        "status": "DRY_RUN",
+        "security_group_id": security_group_id,
+        "rule_id": rule_id
+    })
+
+    mock_publish = Mock(return_value={
+        "status": "PUBLISHED",
+        "message_id": "test-message-123"
+    })
+
+    monkeypatch.setattr(
+        aws_lambda, "get_security_group_rules", mock_get_rules
+    )
+
+    monkeypatch.setattr(
+        aws_lambda, "remediate_ssh_rule", mock_remediate
+    )
+
+    monkeypatch.setattr(
+        aws_lambda, "publish_security_alert", mock_publish
+    )
+
+    response = aws_lambda.lambda_handler(event, None)
+    body = json.loads(response["body"])
+
+    assert response["statusCode"] == 200
+    assert body["status"] == "DETECTED"
+    assert body["dry_run"] is True
+
+    mock_publish.assert_called_once_with(
+        security_group_id=security_group_id,
+        rule_ids=[rule_id],
+        remediation_results=[{
+            "status": "DRY_RUN",
+            "security_group_id": security_group_id,
+            "rule_id": rule_id
+        }],
+        dry_run=True
+    )
+def test_publish_security_alert_unexpected_failure(monkeypatch):
+    """Verify unexpected SNS failures do not raise exceptions."""
+
+    from unittest.mock import Mock
+
+    monkeypatch.setenv(
+        "SNS_TOPIC_ARN",
+        "arn:aws:sns:us-east-2:123456789012:test-alerts"
+    )
+
+    mock_sns = Mock()
+
+    # Simulate an unexpected failure during SNS publishing.
+    mock_sns.publish.side_effect = RuntimeError(
+        "Simulated SNS connection failure"
+    )
+
+    result = aws_lambda.publish_security_alert(
+        security_group_id="sg-test123",
+        rule_ids=["sgr-test456"],
+        remediation_results=[{"status": "DRY_RUN"}],
+        dry_run=True,
+        sns_client=mock_sns
+    )
+
+    assert result["status"] == "ERROR"
+    assert result["error_code"] == "UnexpectedError"
+
+    mock_sns.publish.assert_called_once()
