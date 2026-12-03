@@ -7,6 +7,7 @@ from azure.identity import DefaultAzureCredential
 from azure.mgmt.network import NetworkManagementClient
 
 from azure_remediation import remediate_ssh_rule
+from azure_alert_parser import extract_rule_id
 
 app = func.FunctionApp()
 
@@ -23,31 +24,59 @@ def nsg_remediation(req: func.HttpRequest) -> func.HttpResponse:
             status_code=400,
         )
 
-    # Require a rule name in the request.
-    rule_name = alert.get("rule_name") if isinstance(alert, dict) else None
-
-    if not isinstance(rule_name, str) or not rule_name:
-        return func.HttpResponse(
-            "Missing rule_name.",
-            status_code=400,
-        )
-
     # Read the authorized Azure resource configuration.
     subscription_id = os.environ["AZURE_SUBSCRIPTION_ID"]
     resource_group = os.environ["AZURE_RESOURCE_GROUP"]
     nsg_name = os.environ["AZURE_NSG_NAME"]
 
     # Dry-run remains enabled unless explicitly disabled.
-    dry_run = os.getenv("REMEDIATION_DRY_RUN", "true").lower() != "false"
+    dry_run = os.getenv(
+        "REMEDIATION_DRY_RUN", "true"
+    ).lower() != "false"
 
-    # Construct the rule ID within our configured test NSG.
-    rule_id = (
-        f"/subscriptions/{subscription_id}"
-        f"/resourceGroups/{resource_group}"
-        f"/providers/Microsoft.Network/networkSecurityGroups/{nsg_name}"
-        f"/securityRules/{rule_name}"
-    )
+    if not isinstance(alert, dict):
+        return func.HttpResponse(
+            "Invalid alert payload.",
+            status_code=400,
+        )
 
+    if "schemaId" in alert:
+        # Process an Azure Monitor notification.
+        rule_id = extract_rule_id(alert)
+
+        if rule_id is None:
+            return func.HttpResponse(
+                "Unsupported or invalid Azure Monitor alert.",
+                status_code=400,
+            )
+
+    else:
+        # Preserve manual testing in dry-run mode only.
+        if not dry_run:
+            return func.HttpResponse(
+                "Manual requests require dry-run mode.",
+                status_code=403,
+            )
+
+        rule_name = alert.get("rule_name")
+
+        if (
+            not isinstance(rule_name, str)
+            or not rule_name.strip()
+            or "/" in rule_name
+        ):
+            return func.HttpResponse(
+                "Invalid or missing rule_name.",
+                status_code=400,
+            )
+
+        rule_id = (
+            f"/subscriptions/{subscription_id}"
+            f"/resourceGroups/{resource_group}"
+            f"/providers/Microsoft.Network/"
+            f"networkSecurityGroups/{nsg_name}"
+            f"/securityRules/{rule_name}"
+        )
     # Authenticate to Azure.
     credential = DefaultAzureCredential()
     client = NetworkManagementClient(credential, subscription_id)
