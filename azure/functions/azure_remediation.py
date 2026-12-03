@@ -9,7 +9,7 @@ def is_unrestricted_ssh_rule(rule):
       - Allows inbound traffic
       - Includes TCP
       - Includes destination port 22
-      - Permits traffic from any IPv4 address
+      - Permits traffic from any IPv4 or IPv6 address
 
     This function does not modify Azure resources.
     """
@@ -56,20 +56,26 @@ def is_unrestricted_ssh_rule(rule):
         rule.get("sourceAddressPrefix", "")
     ]
 
-    unrestricted_sources = {
-        "*",
-        "0.0.0.0/0",
-    }
+    def is_unrestricted_source(source):
+        source = str(source).strip()
+
+        if source == "*":
+            return True
+
+        try:
+            network = ipaddress.ip_network(source, strict=False)
+            return network.prefixlen == 0
+        except ValueError:
+            return False
 
     return any(
-        str(source).strip().lower()
-        in {value.lower() for value in unrestricted_sources}
+        is_unrestricted_source(source)
         for source in sources
     )
 def is_valid_azure_source(source):
     """
-    Validate an IPv4 address, CIDR range, or recognized
-    Azure NSG source token.
+    Validate an IPv4 or IPv6 address, CIDR range,
+or recognized Azure NSG source token.
 
     This is a conservative allowlist, not an exhaustive
     Azure service-tag validator.
@@ -93,7 +99,7 @@ def is_valid_azure_source(source):
         return True
 
     try:
-        ipaddress.IPv4Network(source, strict=False)
+        ipaddress.ip_network(source, strict=False)
         return True
     except ValueError:
         return False

@@ -830,3 +830,33 @@ def test_azure_remediation_rejects_malformed_returned_ids(returned_id):
     assert result["status"] == "IDENTITY_MISMATCH"
 
     mock_client.security_rules.begin_delete.assert_not_called()
+
+@pytest.mark.parametrize(
+    "source, expected",
+    [
+        ("::/0", "UNSAFE"),
+        ("0:0:0:0:0:0:0:0/0", "UNSAFE"),
+        ("0000:0000:0000:0000:0000:0000:0000:0000/0", "UNSAFE"),
+        ("0:0:0:0:0:0:0:1/128", "NOT_MATCHED"),
+        ("2001:db8::/32", "NOT_MATCHED"),
+        ("fd00::/8", "NOT_MATCHED"),
+        ("::1", "NOT_MATCHED"),
+        ("::/129", "INVALID"),
+        ("2001:db8::xyz", "INVALID"),
+    ],
+)
+def test_ipv6_source_classification(source, expected):
+    """
+    Detect unrestricted IPv6 SSH while distinguishing
+    restricted IPv6 sources from malformed addresses.
+    """
+
+    rule = {
+        "direction": "Inbound",
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourceAddressPrefix": source,
+        "destinationPortRange": "22",
+    }
+
+    assert azure_remediation.classify_ssh_rule(rule) == expected
