@@ -19,6 +19,7 @@ def nsg_remediation(req: func.HttpRequest) -> func.HttpResponse:
     try:
         alert = req.get_json()
     except ValueError:
+        logging.warning("Request rejected: invalid JSON.")
         return func.HttpResponse(
             "Invalid JSON request.",
             status_code=400,
@@ -35,16 +36,23 @@ def nsg_remediation(req: func.HttpRequest) -> func.HttpResponse:
     ).lower() != "false"
 
     if not isinstance(alert, dict):
+        logging.warning("Request rejected: payload is not a dictionary.")
         return func.HttpResponse(
             "Invalid alert payload.",
             status_code=400,
         )
-
+    logging.info(
+        "Incoming request keys: %s",
+        sorted(alert.keys()),
+    )
     if "schemaId" in alert:
         # Process an Azure Monitor notification.
         rule_id = extract_rule_id(alert)
 
         if rule_id is None:
+            logging.warning(
+                "Azure Monitor alert rejected by parser."
+            )
             return func.HttpResponse(
                 "Unsupported or invalid Azure Monitor alert.",
                 status_code=400,

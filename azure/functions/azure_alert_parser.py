@@ -1,6 +1,5 @@
 from azure_remediation import is_custom_nsg_rule
 
-
 EXPECTED_SCHEMA = "azureMonitorCommonAlertSchema"
 
 EXPECTED_OPERATION = (
@@ -48,6 +47,7 @@ def extract_rule_id(payload):
 
     if not isinstance(context, dict):
         return None
+    authorization = context.get("authorization")
 
     operation = context.get("operationName")
 
@@ -66,6 +66,32 @@ def extract_rule_id(payload):
         return None
 
     resource_id = context.get("resourceId")
+
+    if "resourceId" not in context:
+        authorization = context.get("authorization")
+        target_ids = essentials.get("alertTargetIDs")
+
+        if not isinstance(authorization, dict):
+            return None
+
+        resource_id = authorization.get("scope")
+
+        if not is_custom_nsg_rule(resource_id):
+            return None
+
+        if not isinstance(target_ids, list):
+            return None
+
+        if len(target_ids) != 1:
+            return None
+
+        target_id = target_ids[0]
+
+        if not isinstance(target_id, str):
+            return None
+
+        if resource_id.casefold() != target_id.casefold():
+            return None
 
     if not is_custom_nsg_rule(resource_id):
         return None

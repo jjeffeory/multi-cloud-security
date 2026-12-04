@@ -138,3 +138,89 @@ def test_rejects_missing_essentials():
     del alert["data"]["essentials"]
 
     assert extract_rule_id(alert) is None
+
+def test_extracts_resource_id_from_live_azure_alert():
+    alert = make_alert()
+    context = alert["data"]["alertContext"]
+    essentials = alert["data"]["essentials"]
+
+    del context["resourceId"]
+
+    context["authorization"] = {
+        "action": context["operationName"],
+        "scope": RULE_ID,
+    }
+
+    essentials["alertTargetIDs"] = [
+        RULE_ID.lower()
+    ]
+
+    assert extract_rule_id(alert) == RULE_ID
+
+def make_live_azure_alert():
+    alert = make_alert()
+    context = alert["data"]["alertContext"]
+
+    del context["resourceId"]
+
+    context["authorization"] = {
+        "action": context["operationName"],
+        "scope": RULE_ID,
+    }
+
+    alert["data"]["essentials"]["alertTargetIDs"] = [
+        RULE_ID.lower()
+    ]
+
+    return alert
+
+
+def test_rejects_missing_authorization():
+    alert = make_live_azure_alert()
+    del alert["data"]["alertContext"]["authorization"]
+
+    assert extract_rule_id(alert) is None
+
+
+def test_rejects_missing_authorization_scope():
+    alert = make_live_azure_alert()
+    del alert["data"]["alertContext"]["authorization"]["scope"]
+
+    assert extract_rule_id(alert) is None
+
+
+def test_rejects_missing_target_ids():
+    alert = make_live_azure_alert()
+    del alert["data"]["essentials"]["alertTargetIDs"]
+
+    assert extract_rule_id(alert) is None
+
+
+def test_rejects_conflicting_resource_ids():
+    alert = make_live_azure_alert()
+    alert["data"]["essentials"]["alertTargetIDs"] = [
+        RULE_ID.replace("AllowSSH", "DifferentRule")
+    ]
+
+    assert extract_rule_id(alert) is None
+
+
+def test_rejects_multiple_target_ids():
+    alert = make_live_azure_alert()
+    alert["data"]["essentials"]["alertTargetIDs"] = [
+        RULE_ID,
+        RULE_ID.replace("AllowSSH", "DifferentRule"),
+    ]
+
+    assert extract_rule_id(alert) is None
+
+
+@pytest.mark.parametrize(
+    "target_ids",
+    [None, [], "", 123, [None], [123], [{}]],
+)
+def test_rejects_malformed_target_ids(target_ids):
+    alert = make_live_azure_alert()
+    alert["data"]["essentials"]["alertTargetIDs"] = target_ids
+
+    assert extract_rule_id(alert) is None
