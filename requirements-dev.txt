@@ -1,0 +1,5 @@
+boto3==1.44.3
+pytest==9.2.0
+azure-functions==1.26.0
+azure-identity==1.27.0
+azure-mgmt-network==33.1.0
