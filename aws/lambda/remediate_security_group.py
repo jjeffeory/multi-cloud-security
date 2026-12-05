@@ -85,7 +85,7 @@ def publish_security_alert(
 def has_unrestricted_ssh(ip_permissions):
     """
     Return True if an AWS security group allows
-    inbound SSH access from anywhere on IPv4.
+    unrestricted inbound SSH access over IPv4 or IPv6.
     """
 
     for permission in ip_permissions:

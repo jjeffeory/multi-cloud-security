@@ -250,10 +250,11 @@ def remediate_ssh_rule(
     azure_client=None,
 ):
     """
-    Inspect an Azure NSG rule before remediation.
+    Inspect and optionally remediate an Azure NSG rule.
 
-    Dry-run is enabled by default.
-    No Azure resources are modified.
+    Dry-run is enabled by default. Active remediation
+    requires an authorized resource, verified identity,
+    and successful rule eligibility checks.
     """
 
     # Step 1: Verify authorization.
