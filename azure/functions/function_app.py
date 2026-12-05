@@ -103,7 +103,22 @@ def nsg_remediation(req: func.HttpRequest) -> func.HttpResponse:
         "NSG remediation result: %s",
         result["status"],
     )
+    # Emit a dedicated security violation event for Azure Monitor.
+    if result.get("classification") == "UNSAFE":
+        security_event = {
+            "alert_type": "UNRESTRICTED_SSH_DETECTED",
+            "cloud_provider": "Azure",
+            "severity": "HIGH",
+            "rule_id": result.get("rule_id", rule_id),
+            "classification": result["classification"],
+            "remediation_status": result["status"],
+            "dry_run": dry_run,
+        }
 
+        logging.warning(
+            "SECURITY_VIOLATION: %s",
+            json.dumps(security_event, sort_keys=True),
+        )
     return func.HttpResponse(
         json.dumps(result),
         status_code=200,

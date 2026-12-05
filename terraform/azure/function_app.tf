@@ -32,8 +32,6 @@ resource "azurerm_function_app_flex_consumption" "remediation" {
   }
 
   app_settings = {
-    AzureWebJobsStorage = azurerm_storage_account.functions.primary_connection_string
-
     AZURE_SUBSCRIPTION_ID = split("/", data.azurerm_resource_group.existing.id)[2]
     AZURE_RESOURCE_GROUP  = data.azurerm_resource_group.existing.name
     AZURE_NSG_NAME        = data.azurerm_network_security_group.existing.name
