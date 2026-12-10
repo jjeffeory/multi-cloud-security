@@ -33,12 +33,13 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "ssh_violation" {
     azurerm_log_analytics_workspace.security.id
   ]
 
-  evaluation_frequency    = "PT5M"
-  window_duration         = "PT5M"
-  severity                = 2
-  enabled                 = true
-  auto_mitigation_enabled = false
-  skip_query_validation   = false
+  evaluation_frequency      = "PT1M"
+  window_duration           = "PT1M"
+  query_time_range_override = "PT10M"
+  severity                  = 2
+  enabled                   = true
+  auto_mitigation_enabled   = false
+  skip_query_validation     = false
 
   criteria {
     query = <<-QUERY
