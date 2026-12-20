@@ -1,5 +1,6 @@
 resource "aws_sns_topic" "security_alerts" {
-  name = "multi-cloud-security-alerts"
+  name              = "multi-cloud-security-alerts"
+  kms_master_key_id = "alias/aws/sns"
 }
 
 variable "security_alert_email" {
