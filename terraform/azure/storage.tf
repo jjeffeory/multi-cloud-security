@@ -8,6 +8,7 @@ resource "azurerm_storage_account" "functions" {
   min_tls_version                 = "TLS1_2"
   https_traffic_only_enabled      = true
   allow_nested_items_to_be_public = false
+  public_network_access_enabled   = false
 
   tags = {
     Project     = "multi-cloud-security"
